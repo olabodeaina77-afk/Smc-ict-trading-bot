@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SMC/ICT Trading Bot - Mode-A</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #1a1a1a; color: #fff; margin: 0; padding: 20px; }
+        #chart { border: 1px solid #444; background: #000; margin: 20px 0; }
+        .controls { display: flex; gap: 10px; margin: 10px 0; }
+        button { padding: 10px 20px; background: #007bff; color: white; border: none; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        .status { padding: 10px; background: #222; margin: 10px 0; }
+        .signal { font-size: 24px; font-weight: bold; }
+        .buy { color: #00ff00; }
+        .sell { color: #ff0000; }
+    </style>
+</head>
+<body>
+    <h1>SMC/ICT Forex Trading Bot Demo (EUR/USD H1)</h1>
+    <p>Specialized in Smart Money Concepts & ICT: Detects Order Blocks (OB), Fair Value Gaps (FVG), BOS/CHoCH. Live signals with 1% risk.</p>
+    
+    <div class="controls">
+        <button onclick="startBot()">Start Bot</button>
+        <button onclick="stopBot()">Stop Bot</button>
+        <button onclick="resetChart()">Reset</button>
+    </div>
+    
+    <canvas id="chart" width="800" height="400"></canvas>
+    
+    <div class="status">
+        <div>Account Balance: $<span id="balance">10000</span></div>
+        <div>Equity: $<span id="equity">10000</span></div>
+        <div>Current Signal: <span id="signal" class="signal">WAIT</span></div>
+        <div>Open P&L: $<span id="pnl">0</span></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('chart');
+        const ctx = canvas.getContext('2d');
+        let candles = [];
+        let running = false;
+        let interval;
+        let balance = 10000;
+        let equity = 10000;
+        let position = null; // {type: 'long/short', entry: price, sl: price, tp: price}
+
+        // Generate mock candle data (OHLC)
+        function generateCandle() {
+            const lastClose = candles.length ? candles[candles.length - 1].close : 1.0850;
+            const change = (Math.random() - 0.5) * 0.002;
+            const open = lastClose + (Math.random() - 0.5) * 0.0005;
+            const high = Math.max(open, lastClose) + Math.random() * 0.001;
+            const low = Math.min(open, lastClose) - Math.random() * 0.001;
+            const close = open + change;
+            return { open: parseFloat(open.toFixed(5)), high: parseFloat(high.toFixed(5)), low: parseFloat(low.toFixed(5)), close: parseFloat(close.toFixed(5)), time: Date.now() };
+        }
+
+        // Simplified SMC/ICT logic: Detect FVG (gap between candles), OB (strong reversal), BOS (break structure)
+        function analyzeSMCICT(candles) {
+            if (candles.length < 3) return 'WAIT';
+            
+            const recent = candles.slice(-3);
+            // FVG Bullish: low[0] > high[2]
+            const bullFVG = recent[0].low > recent[2].high;
+            // Bear FVG: high[0] < low[2]
+            const bearFVG = recent[0].high < recent[2].low;
+            // BOS: New high/low breaking prev structure
+            const bosBull = recent[0].high > Math.max(...candles.slice(-10).map(c => c.high));
+            const bosBear = recent[0].low < Math.min(...candles.slice(-10).map(c => c.low));
+            
+            if (bullFVG && bosBull) return 'BUY'; // ICT: FVG + BOS in discount
+            if (bearFVG && bosBear) return 'SELL'; // Liquidity grab
+            return 'WAIT';
+        }
+
+        function drawChart() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const width = canvas.width / Math.max(candles.length, 50);
+            const height = canvas.height;
+            const maxH = Math.max(...candles.map(c => c.high));
+            const minL = Math.min(...candles.map(c => c.low));
+            const range = maxH - minL;
+
+            candles.forEach((candle, i) => {
+                const x = i * width;
+                const yOpen = height - ((candle.open - minL) / range * height);
+                const yHigh = height - ((candle.high - minL) / range * height);
+                const yLow = height - ((candle.low - minL) / range * height);
+                const yClose = height - ((candle.close - minL) / range * height);
+
+                // Candle body
+                ctx.fillStyle = candle.close >= candle.open ? '#00ff00' : '#ff0000';
+                ctx.fillRect(x + 2, Math.min(yOpen, yClose), width - 4, Math.abs(yOpen - yClose));
+                // Wicks
+                ctx.strokeStyle = candle.close >= candle.open ? '#00ff00' : '#ff0000';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x + width/2, yHigh);
+                ctx.lineTo(x + width/2, yLow);
+                ctx.stroke();
+            });
+        }
+
+        function updateBot() {
+            candles.push(generateCandle());
+            if (candles.length > 100) candles.shift();
+            drawChart();
+
+            const signal = analyzeSMCICT(candles);
+            document.getElementById('signal').textContent = signal;
+            document.getElementById('signal').className = `signal ${signal.toLowerCase()}`;
+
+            // Simulate trade execution (1 lot, 1% risk)
+            const price = candles[candles.length-1].close;
+            if (signal === 'BUY' && !position) {
+                position = {type: 'long', entry: price, sl: price - 0.005, tp: price + 0.01};
+            } else if (signal === 'SELL' && !position) {
+                position = {type: 'short', entry: price, sl: price + 0.005, tp: price - 0.01};
+            }
+
+            // Check P&L
+            if (position) {
+                let pnl = 0;
+                if (position.type === 'long') {
+                    pnl = (price - position.entry) * 100000; // Pip value sim
+                    if (price <= position.sl) { pnl = -50; position = null; } // Hit SL
+                    if (price >= position.tp) { pnl = 100; position = null; balance += 100; } // Hit TP
+                } else {
+                    pnl = (position.entry - price) * 100000;
+                    if (price >= position.sl) { pnl = -50; position = null; }
+                    if (price <= position.tp) { pnl = 100; position = null; balance += 100; }
+                }
+                document.getElementById('pnl').textContent = pnl.toFixed(0);
+                equity = balance + pnl;
+                document.getElementById('balance').textContent = balance.toFixed(2);
+                document.getElementById('equity').textContent = equity.toFixed(2);
+            }
+        }
+
+        function startBot() {
+            if (!running) {
+                running = true;
+                interval = setInterval(updateBot, 1000);
+            }
+        }
+
+        function stopBot() {
+            running = false;
+            clearInterval(interval);
+        }
+
+        function resetChart() {
+            stopBot();
+            candles = [];
+            balance = 10000;
+            equity = 10000;
+            position = null;
+            document.getElementById('balance').textContent = '10000';
+            document.getElementById('equity').textContent = '10000';
+            document.getElementById('pnl').textContent = '0';
+            document.getElementById('signal').textContent = 'WAIT';
+            document.getElementById('signal').className = 'signal';
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // Init with some candles
+        for (let i = 0; i < 50; i++) candles.push(generateCandle());
+        drawChart();
+    </script>
+</body>
+</html>
